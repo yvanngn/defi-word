@@ -25,3 +25,6 @@ tests/scenarios.py    tests Playwright
 ## Déploiement
 `build.py` écrit aussi `index.html` à la racine (à committer). GitHub Pages (Settings > Pages : Deploy from a branch, `main`, `/`)
 le sert sur https://yvanngn.github.io/defi-word/. GitHub Actions rejoue les tests à chaque push.
+
+## Déploiement zedtk.com/defi-word
+Le workflow `deploy-defi-word.yml` copie `index.html` sur le VPS à chaque push sur `main`. Une seule fois sur le VPS : `sudo install -d -o deploy -g deploy -m 755 /var/www/zedtk/defi-word`, puis ajouter `deploy/nginx-defi-word.conf` au bloc zedtk.com et recharger nginx. Le multijoueur (claude.ai) n'est pas disponible sur zedtk.com : le jeu y fonctionne en solo, avec Supabase si configuré.
