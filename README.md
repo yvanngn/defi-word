@@ -28,3 +28,8 @@ le sert sur https://yvanngn.github.io/defi-word/. GitHub Actions rejoue les test
 
 ## Déploiement zedtk.com/defi-word
 Le workflow `deploy-defi-word.yml` copie `index.html` sur le VPS à chaque push sur `main`. Une seule fois sur le VPS : `sudo install -d -o deploy -g deploy -m 755 /var/www/zedtk/defi-word`, puis ajouter `deploy/nginx-defi-word.conf` au bloc zedtk.com et recharger nginx. Le multijoueur (claude.ai) n'est pas disponible sur zedtk.com : le jeu y fonctionne en solo, avec Supabase si configuré.
+
+## Temps réel et modes de partie
+- Websocket Supabase Realtime : lancer une fois `alter publication supabase_realtime add table defi_docs;` (SQL Editor). Sans ça, interrogation toutes les 2 s.
+- Fenêtres des adversaires (`ecrans/adversaires.js`) : copie réduite de leur écran, lettres et chiffres masqués, floutée ; déplaçables (position retenue), réductibles.
+- Mode « à la chaîne » (réglages) : un chrono par épreuve (30 s par défaut), points partiels du calcul gardés, décompte animé à la fin.
