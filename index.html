@@ -190,6 +190,24 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--blue);outline-o
 .chk input{width:20px;height:20px;vertical-align:-4px;accent-color:var(--green)}
 /* Accès admin (mode en ligne) */
 .adm{margin:6px 0 0}.adm .input{width:auto;max-width:190px;display:inline-block;padding:8px 10px}
+/* Fenêtres des adversaires */
+#adv{position:fixed;inset:0;pointer-events:none;z-index:40}
+.fen{position:fixed;width:196px;pointer-events:auto;background:var(--surface);border:2px solid var(--c);border-radius:12px;box-shadow:0 6px 18px rgba(0,0,0,.18);overflow:hidden;opacity:.94;transition:opacity .2s}
+.fen:hover,.fen.bouge{opacity:1}.fen.bouge{box-shadow:0 10px 26px rgba(0,0,0,.28)}
+.fen-t{display:flex;align-items:center;gap:6px;padding:4px 6px 4px 8px;background:var(--c);color:#fff;cursor:grab;touch-action:none;user-select:none;font-size:.78rem;line-height:1.2}
+.fen.bouge .fen-t{cursor:grabbing}
+.fen-t b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:70px}
+.fen-s{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.9}
+.fen-m{background:none;border:0;color:inherit;font-size:1rem;line-height:1;padding:0 4px;cursor:pointer}
+.fen-c{height:132px;overflow:hidden;position:relative}
+.fen.reduit .fen-c{display:none}
+.fen-in{width:440px;transform:scale(.445);transform-origin:top left;padding:8px;filter:blur(2.2px);pointer-events:none}
+.fen-fin{font-family:Fredoka,sans-serif;font-size:3rem;text-align:center;margin-top:80px}
+@media (max-width:699px){.fen{width:132px}.fen-c{height:92px}.fen-in{transform:scale(.3)}.fen-t{font-size:.68rem}.fen-t b{max-width:46px}}
+/* Décompte (à la chaîne) */
+.recap li.compte .sc{animation:compter .35s ease}
+.final .big.pop{animation:compter .5s ease}
+@keyframes compter{0%{transform:scale(1)}50%{transform:scale(1.25)}100%{transform:scale(1)}}
 </style>
 </head>
 <body>
@@ -306,20 +324,23 @@ const dateFr=ms=>new Date(ms).toLocaleString("fr-FR",{day:"numeric",month:"short
 /* ================= Réglages de partie (administrables) ================= */
 // jeux : ids du CATALOGUE dans l'ordre ; temps en secondes ; pts par épreuve ;
 // bonusTemps : 1 pt par tranche de bonusPas secondes restantes, proportionnel aux points gagnés ; bonusParfait : points en plus si tout est réussi au maximum.
-const CFG_DEFAUT={jeux:["wordle","boggle","semantix","calcul"],temps:TOTAL,pts:Object.fromEntries(Object.entries(CATALOGUE).map(([k,g])=>[k,g.pts])),bonusTemps:true,bonusPas:10,bonusParfait:0};
+const CFG_DEFAUT={chaine:false,tempsEpreuve:30,jeux:["wordle","boggle","semantix","calcul"],temps:TOTAL,pts:Object.fromEntries(Object.entries(CATALOGUE).map(([k,g])=>[k,g.pts])),bonusTemps:true,bonusPas:10,bonusParfait:0};
 const borne=(v,a,b,d)=>{v=Math.round(Number(v));return Number.isFinite(v)?Math.min(b,Math.max(a,v)):d;};
 function cfgNorm(c){
   c=c||{};const D=CFG_DEFAUT;
   let jeux=(Array.isArray(c.jeux)?c.jeux:D.jeux).filter((id,i,a)=>CATALOGUE[id]&&a.indexOf(id)===i);
   if(!jeux.length)jeux=D.jeux.slice();
   const pts={};Object.keys(CATALOGUE).forEach(k=>pts[k]=borne(c.pts?.[k],1,100,D.pts[k]));
-  return {jeux,temps:borne(c.temps,30,900,D.temps),pts,bonusTemps:c.bonusTemps!==undefined?!!c.bonusTemps:D.bonusTemps,bonusPas:borne(c.bonusPas,1,120,D.bonusPas),bonusParfait:borne(c.bonusParfait,0,100,D.bonusParfait)};
+  // À la chaîne : un chrono par épreuve, durée totale = épreuves × tempsEpreuve, pas de bonus temps
+  const chaine=!!c.chaine,tempsEpreuve=borne(c.tempsEpreuve,10,300,D.tempsEpreuve);
+  return {chaine,tempsEpreuve,jeux,temps:chaine?jeux.length*tempsEpreuve:borne(c.temps,30,900,D.temps),pts,bonusTemps:chaine?false:c.bonusTemps!==undefined?!!c.bonusTemps:D.bonusTemps,bonusPas:borne(c.bonusPas,1,120,D.bonusPas),bonusParfait:borne(c.bonusParfait,0,100,D.bonusParfait)};
 }
 let cfg=cfgNorm(null);          // réglages affichés au salon (admin : modifiables)
 function chargerCfgSolo(){try{cfg=cfgNorm(JSON.parse(localStorage.getItem("defi:cfg")));}catch{cfg=cfgNorm(null);}}
 const rc=()=>cfgNorm(round?.p?.cfg);           // réglages de la manche en cours (anciennes parties : défaut)
 const jeuxDe=c=>c.jeux.map(id=>({id,...CATALOGUE[id],pts:c.pts[id]}));
 const maxDe=c=>c.jeux.reduce((s,id)=>s+c.pts[id],0);
+const modeTxt=c=>c.chaine?`à la chaîne, ${c.tempsEpreuve} s par épreuve`:dureeTxt(c.temps);
 const dureeTxt=s=>s%60?fmt(s):`${s/60} minute${s>60?"s":""}`;
 
 /* ---- Écran de réglages ---- */
@@ -333,6 +354,10 @@ function renderConfig(){
       <label class="chk"><input type="checkbox" name="on" ${c.jeux.includes(id)?"checked":""}> <b>${g.name}</b></label>
       <span class="cfg-ord"><button type="button" class="key mini" data-m="-1" aria-label="Monter ${g.name}">↑</button><button type="button" class="key mini" data-m="1" aria-label="Descendre ${g.name}">↓</button></span>
       <label class="cfg-pts"><input class="input" type="number" name="pts" min="1" max="100" value="${c.pts[id]}" aria-label="Points ${g.name}"> pts</label></li>`;}).join("")}</ul>
+    <h2>Mode</h2>
+    <label class="chk cfg-row"><span><input type="radio" name="mode" id="mdefi" ${c.chaine?"":"checked"}> Défi : un chrono pour toute la partie</span></label>
+    <label class="chk cfg-row"><span><input type="radio" name="mode" id="mchaine" ${c.chaine?"checked":""}> À la chaîne : un chrono par épreuve</span></label>
+    <label class="cfg-row">Temps par épreuve (à la chaîne) <span><input class="input" type="number" id="ce" min="10" max="300" step="5" value="${c.tempsEpreuve}"> s</span></label>
     <h2>Temps</h2>
     <label class="cfg-row">Durée de la partie <span><input class="input" type="number" id="ct" min="30" max="900" step="10" value="${c.temps}"> s</span></label>
     <h2>Bonus</h2>
@@ -354,7 +379,7 @@ function renderConfig(){
     const lis=[...ul.children];
     const n=cfgNorm({jeux:lis.filter(li=>li.querySelector("[name=on]").checked).map(li=>li.dataset.id),
       pts:Object.fromEntries(lis.map(li=>[li.dataset.id,li.querySelector("[name=pts]").value])),
-      temps:$("#ct").value,bonusTemps:$("#cb").checked,bonusPas:$("#cp").value,bonusParfait:$("#cz").value});
+      chaine:$("#mchaine").checked,tempsEpreuve:$("#ce").value,temps:$("#ct").value,bonusTemps:$("#cb").checked,bonusPas:$("#cp").value,bonusParfait:$("#cz").value});
     if(!lis.some(li=>li.querySelector("[name=on]").checked)){$("#cmsg").textContent="Choisis au moins une épreuve.";$("#cmsg").className="msg ko";return;}
     cfg=n;
     if(solo){try{localStorage.setItem("defi:cfg",JSON.stringify(n));}catch{}}
@@ -479,7 +504,7 @@ function bonusDe(st,c){
 // Même interface que window.claude (db.doc / db.collection / room) pour que le reste du jeu n'y voie aucune différence.
 // Table defi_docs (path, coll, data, maj) : voir README. Temps réel par interrogation toutes les POLL_MS.
 const SUPA={url:'https://hhyudxnkuoxzrkfkjipn.supabase.co',key:'sb_publishable_buAHqM4Mu-XuRKMM8uJaNQ_PYZhJZ23',table:'defi_docs'};
-const POLL_MS=2000, RECOUVRE_MS=10000, PRESENCE_MS=8000, PRESENCE_TTL=25000;
+const POLL_MS=2000, POLL_WS_MS=10000, RECOUVRE_MS=10000, PRESENCE_MS=8000, PRESENCE_TTL=25000;
 const supaOn=()=>!!SUPA.key&&typeof fetch==="function"&&/^https?:$/.test(location.protocol);
 const supaH=x=>({apikey:SUPA.key,"Content-Type":"application/json",...(x||{})});
 const supaUrl=q=>`${SUPA.url}/rest/v1/${SUPA.table}${q||""}`;
@@ -536,7 +561,11 @@ function supaDb(){
     maintenant:()=>horloge||Date.now(),   // horloge du serveur (dernier maj vu) pour la présence
     cache
   };
-  setInterval(()=>lire().catch(()=>{}),POLL_MS);
+  // Interrogation : toutes les POLL_MS sans websocket, en filet de sécurité (POLL_WS_MS) quand le websocket est branché
+  let dernierPoll=0;
+  setInterval(()=>{const pas=db.tempsReel?POLL_WS_MS:POLL_MS;if(Date.now()-dernierPoll>=pas-50){dernierPoll=Date.now();lire().catch(()=>{});}},POLL_MS);
+  db.recevoir=rows=>{if(ranger(rows,false))notifier();};
+  db.tempsReel=false;
   return db;
 }
 
@@ -578,8 +607,30 @@ async function initSupa(){
   db=supaDb();await db.lire();
   uid=uidLocal();
   room=supaRoom(db);
+  supaTempsReel(db);
   user={id:async()=>uid,canEdit:adminLocal};
   enLigne=true;
+}
+
+/* ---- Websocket Supabase Realtime (protocole Phoenix) : chaque écriture arrive aussitôt chez tous ----
+   Prérequis SQL : alter publication supabase_realtime add table defi_docs;  Coupure : reconnexion, et l'interrogation reprend toutes les 2 s. */
+function supaTempsReel(db){
+  if(typeof WebSocket!=="function")return;
+  let ws=null,ref=0,hb=null,essai=0;
+  const envoyer=(topic,event,payload)=>{if(ws&&ws.readyState===1)ws.send(JSON.stringify({topic,event,payload,ref:String(++ref)}));};
+  const ouvrir=()=>{
+    ws=new WebSocket(SUPA.url.replace(/^http/,"ws")+"/realtime/v1/websocket?apikey="+encodeURIComponent(SUPA.key)+"&vsn=1.0.0");
+    ws.onopen=()=>{essai=0;
+      envoyer("realtime:defi","phx_join",{config:{broadcast:{self:false},presence:{key:""},postgres_changes:[{event:"*",schema:"public",table:SUPA.table}]}});
+      hb=setInterval(()=>envoyer("phoenix","heartbeat",{}),25000);};
+    ws.onmessage=e=>{let m;try{m=JSON.parse(e.data);}catch{return;}
+      if(m.event==="phx_reply"&&m.topic==="realtime:defi"&&m.payload?.status==="ok")db.tempsReel=true;
+      if(m.event==="phx_reply"&&m.payload?.status==="error")db.tempsReel=false;
+      if(m.event==="postgres_changes"){const r=m.payload?.data?.record;if(r&&r.path)db.recevoir([r]);}
+      if(m.event==="phx_error"||m.event==="phx_close")ws.close();};
+    ws.onclose=()=>{db.tempsReel=false;clearInterval(hb);setTimeout(ouvrir,Math.min(30000,1000*2**essai++));};
+  };
+  ouvrir();
 }
 /* ================= Connexion aux capacités ================= */
 async function init(){
@@ -632,6 +683,7 @@ function watchLive(gid){
   liveUnsub=db.collection("live").where("gameId","==",gid).onSnapshot(s=>{
     liveRows=s.docs.map(d=>({uid:d.id,...d.data()}));
     if(screen==="end")renderStandings();
+    if(screen==="play")renderAdversaires();
     if(screen==="lobby")renderRunning();
     if(isAdmin)checkFinish();
   },()=>{});
@@ -639,7 +691,7 @@ function watchLive(gid){
 function pushLive(){
   if(!db||!uid||!round||solo)return;
   const s=round.st;
-  const data={gameId:round.id,pseudo,total:total(),bonus:s.bonus||0,scores:s.scores,step:s.step,done:!!s.done,time:Math.round(s.time||0)};
+  const data={gameId:round.id,pseudo,total:total(),bonus:s.bonus||0,scores:s.scores,step:s.step,done:!!s.done,time:Math.round(s.time||0),vue:s.done?"":vueHtml};
   writeChain=writeChain.then(()=>db.doc("live/"+uid).set(data)).catch(()=>{canWrite=false;});
 }
 let writeChain=Promise.resolve();
@@ -698,6 +750,7 @@ async function finalize(g){
 function logo(){return `<div class="logo" aria-hidden="true"><span>D</span><span>É</span><span>F</span><span>I</span></div>`;}
 function render(){
   clearInterval(timerId); if(screen!=="play")keyHandler=null;
+  renderAdversaires();
   if(screen==="loading"){app.innerHTML=`${logo()}<p class="tag">Connexion au salon…</p>`;return;}
   if(screen==="pseudo")return renderPseudo();
   if(screen==="lobby")return renderLobby();
@@ -724,7 +777,7 @@ function renderOffline(){
   app.innerHTML=`${logo()}<p class="tag">Mode solo</p>
   <div class="card"><p style="margin-top:0">Le salon multijoueur n’est pas disponible dans cette vue : ouvre le jeu depuis son lien claude.ai en étant connecté. En attendant, tu peux t’entraîner seul (hors classement).</p>
   <button class="btn big" id="solo" style="--c:var(--green)">Jouer en solo</button></div>
-  <div class="card"><h2>Au programme <small>${maxDe(cfg)} pts max, ${dureeTxt(cfg.temps)}</small></h2>${stepsHtml()}<button class="btn ghost small" id="reglages" style="margin-top:10px">⚙ Réglages</button></div>`;
+  <div class="card"><h2>Au programme <small>${maxDe(cfg)} pts max, ${modeTxt(cfg)}</small></h2>${stepsHtml()}<button class="btn ghost small" id="reglages" style="margin-top:10px">⚙ Réglages</button></div>`;
   $("#reglages").onclick=()=>{screen="config";render();};
   $("#solo").onclick=()=>{const {puzzle}=generatePuzzles(null);beginRound({id:"solo-"+Date.now(),number:0,startedAt:Date.now(),...puzzle,cfg});};
 }
@@ -740,7 +793,7 @@ function renderLobby(){
   <div class="card" id="running" hidden></div>
   <div class="card"><h2>Salon <small id="pcount"></small></h2><ul class="people" id="people"></ul>
     <div class="lobby-actions" id="actions"></div></div>
-  <div class="card"><h2>Au programme <small>${maxDe(cfg)} pts max, ${dureeTxt(cfg.temps)}</small></h2>${stepsHtml()}${isAdmin?`<button class="btn ghost small" id="reglages" style="margin-top:10px">⚙ Réglages de la partie</button>`:""}</div>
+  <div class="card"><h2>Au programme <small>${maxDe(cfg)} pts max, ${modeTxt(cfg)}</small></h2>${stepsHtml()}${isAdmin?`<button class="btn ghost small" id="reglages" style="margin-top:10px">⚙ Réglages de la partie</button>`:""}</div>
   <div class="card"><div class="tabs" role="tablist">
     <button class="tab" role="tab" data-t="records" aria-selected="${tab==="records"}">Records</button>
     <button class="tab" role="tab" data-t="history" aria-selected="${tab==="history"}">Dernières parties</button></div>
@@ -825,18 +878,22 @@ function renderAdminInfo(){
 
 /* ================= Une manche ================= */
 function beginRound(g){
-  round={id:g.id,p:g,st:{start:Date.now(),step:0,scores:cfgNorm(g.cfg).jeux.map(()=>0),done:false,time:0}};
+  round={id:g.id,p:g,st:{start:Date.now(),step:0,scores:cfgNorm(g.cfg).jeux.map(()=>0),done:false,time:0,stepStart:Date.now(),partiel:0}};
   ready=false;saveRound();startPlay();pushLive();
 }
-function startPlay(){screen="play";setPresence();render();startTimer();}
+function startPlay(){screen="play";setPresence();render();startTimer();renderAdversaires();}
 function remaining(){return rc().temps-(Date.now()-round.st.start)/1000;}
+// À la chaîne : temps restant de l'épreuve en cours
+function resteEpreuve(){return rc().tempsEpreuve-(Date.now()-(round.st.stepStart||round.st.start))/1000;}
 function startTimer(){
   clearInterval(timerId);
   const tick=()=>{
-    const r=remaining();const c=$("#clock"),b=$("#bar");
-    if(c){c.textContent=fmt(Math.ceil(Math.max(0,r)));c.classList.toggle("hurry",r<=20);}
-    if(b){b.style.width=Math.max(0,r/rc().temps*100)+"%";b.style.background=r<=20?"var(--pink)":r<=60?"var(--sun)":"var(--green)";}
-    if(r<=0)finishRound();
+    const ch=rc().chaine,r=ch?resteEpreuve():remaining(),tot=ch?rc().tempsEpreuve:rc().temps,vite=ch?10:20;
+    const c=$("#clock"),b=$("#bar");
+    if(c){c.textContent=fmt(Math.ceil(Math.max(0,r)));c.classList.toggle("hurry",r<=vite);}
+    if(b){b.style.width=Math.max(0,r/tot*100)+"%";b.style.background=r<=vite?"var(--pink)":r<=tot/3?"var(--sun)":"var(--green)";}
+    if(ch&&r<=0&&!round.st.done){advancing=false;advance(round.st.partiel||0,true);return;}
+    if(remaining()<=0)finishRound();
   };
   tick();timerId=setInterval(tick,250);
 }
@@ -854,16 +911,19 @@ function renderStep(){
   $("#stage").innerHTML=`<div class="stage-head"><h2>${g.name}</h2><span class="pts">${g.pts} pts</span></div><div id="game"></div><button class="link skip" id="skip">Passer cette épreuve (0 pt)</button>`;
   $("#skip").onclick=()=>advance(0);
   g.mount($("#game"),round.p,g.pts);
+  suivreVue();
 }
 let advancing=false;
-function advance(points){
-  if(!round||round.st.done||advancing)return;
-  const s=round.st;s.scores[s.step]=points;s.step++;saveRound();
+function advance(points,tempsEcoule){
+  if(!round||round.st.done||(advancing&&!tempsEcoule))return;
+  const s=round.st;s.scores[s.step]=points;s.step++;s.stepStart=Date.now();s.partiel=0;saveRound();
   if(points>0)floatPts(points);
   if(s.step>=rc().jeux.length){finishRound();return;}
   pushLive();renderStep();
+  if(rc().chaine)startTimer();
 }
-function later(fn,ms){advancing=true;setTimeout(()=>{advancing=false;if(round&&!round.st.done)fn();},ms);}
+// Action différée de l'épreuve en cours : ignorée si l'épreuve a changé entre-temps (chrono à la chaîne)
+function later(fn,ms){advancing=true;const st=round.st.step;setTimeout(()=>{if(!round||round.st.step!==st)return;advancing=false;if(!round.st.done)fn();},ms);}
 function floatPts(p){const s=$("#score");if(!s)return;s.textContent=total()+" pts";const f=document.createElement("span");f.className="float";f.textContent="+"+p;s.appendChild(f);setTimeout(()=>f.remove(),1100);}
 function finishRound(){
   if(!round)return;
@@ -876,14 +936,28 @@ function renderEnd(){
   const c=rc(),J=jeuxDe(c),MAX=maxDe(c);
   const cheer=base>=MAX?"Sans faute, chapeau !":base>=MAX*.7?"Énorme performance !":base>=MAX*.45?"Belle partie !":base>0?"Pas mal, revanche à la prochaine ?":"Le chrono a gagné cette fois.";
   app.innerHTML=`${logo()}
-  <div class="card"><div class="final"><div class="big">${t}<small> pts</small></div><p>${cheer}</p></div>
-  <ul class="recap">${J.map((g,i)=>`<li style="--c:${g.c}"><span class="stripe"></span><span><b>${g.name}</b><small>${g.id==="calcul"?"Réponses":"Réponse"} : ${esc(g.sol(p))}</small></span><span class="sc">${round.st.scores[i]}/${g.pts}</span></li>`).join("")}
+  <div class="card"><div class="final"><div class="big"><span id="tot">${c.chaine?0:t}</span><small> pts</small></div><p id="cheer" ${c.chaine?"hidden":""}>${cheer}</p></div>
+  <ul class="recap">${J.map((g,i)=>`<li style="--c:${g.c}"><span class="stripe"></span><span><b>${g.name}</b><small>${g.id==="calcul"?"Réponses":"Réponse"} : ${esc(g.sol(p))}</small></span><span class="sc" data-v="${round.st.scores[i]}" data-m="/${g.pts}">${c.chaine?0:round.st.scores[i]}/${g.pts}</span></li>`).join("")}
   ${c.bonusTemps?`<li style="--c:var(--ink)"><span class="stripe"></span><span><b>Bonus temps</b><small>${fmt(Math.max(0,c.temps-round.st.time))} restantes</small></span><span class="sc">+${round.st.bonusT??bonus}</span></li>`:""}
   ${c.bonusParfait?`<li style="--c:var(--ink)"><span class="stripe"></span><span><b>Bonus sans-faute</b><small>toutes les épreuves au maximum</small></span><span class="sc">+${round.st.bonusP||0}</span></li>`:""}</ul></div>
   ${solo?"":`<div class="card" id="standings"></div>`}
   <button class="btn big" id="back" style="--c:var(--blue)">${solo?"Retour":"Retour au salon"}</button>`;
   $("#back").onclick=()=>{round=null;screen=solo?"offline":"lobby";setPresence();render();};
   renderStandings();
+  if(c.chaine)decompte(t);
+}
+// Décompte : chaque épreuve monte de 0 à son score, l'une après l'autre, puis le total
+function decompte(t){
+  const els=[...document.querySelectorAll(".recap .sc[data-v]")],tot=$("#tot");let cumul=0,i=0;
+  const suivante=()=>{
+    if(!tot||!tot.isConnected)return;
+    if(i>=els.length){tot.textContent=t;$("#cheer").hidden=false;tot.parentNode.classList.add("pop");return;}
+    const e=els[i++],v=+e.dataset.v,d=Date.now(),D=v?500:150,base=cumul;e.parentNode.classList.add("compte");
+    const pas=()=>{if(!e.isConnected)return;const k=Math.min(1,(Date.now()-d)/D),n=Math.round(v*k);e.textContent=n+e.dataset.m;tot.textContent=base+n;
+      if(k<1)requestAnimationFrame(pas);else{cumul+=v;setTimeout(suivante,180);}};
+    pas();
+  };
+  setTimeout(suivante,300);
 }
 function renderStandings(){
   const el=$("#standings");if(!el||!round)return;
@@ -892,6 +966,87 @@ function renderStandings(){
   el.innerHTML=`<h2>Partie n°${round.p.number} <small>${fin?"classement final":"en attente des autres…"}</small></h2>${standingsHtml(rows,fin)}`;
 }
 
+/* ================= Fenêtres des adversaires (multijoueur) ================= */
+// Chaque joueur envoie une copie réduite de son écran d'épreuve (#game) : lettres et chiffres remplacés par « • »,
+// attributs retirés (aucune réponse lisible), puis floutée chez les autres. Fenêtres déplaçables, position retenue.
+const VUE_MS=700, VUE_MAX=9000;
+let vueObs=null,vueTimer=null,vueHtml="";
+function capturerVue(){
+  const g=$("#game");if(!g)return "";
+  const c=g.cloneNode(true);
+  c.querySelectorAll(".kb,.hint,input,button,form .row,.msg,script").forEach(n=>n.remove());
+  const net=n=>{
+    if(n.nodeType===3){n.nodeValue=n.nodeValue.replace(/[A-Za-zÀ-ÿ0-9]/g,"•");return;}
+    if(n.nodeType!==1)return n.remove();
+    for(const a of [...n.attributes])if(!["class","style","viewBox","x1","x2","y1","y2","cx","cy","r","d","points"].includes(a.name))n.removeAttribute(a.name);
+    [...n.childNodes].forEach(net);
+  };
+  [...c.childNodes].forEach(net);
+  return c.innerHTML.replace(/\s+/g," ").slice(0,VUE_MAX);
+}
+function suivreVue(){
+  if(vueObs)vueObs.disconnect();
+  if(solo||!round)return;
+  const g=$("#game");if(!g)return;
+  const envoyer=()=>{vueTimer=null;const v=capturerVue();if(v!==vueHtml){vueHtml=v;pushLive();}};
+  vueObs=new MutationObserver(()=>{if(!vueTimer)vueTimer=setTimeout(envoyer,VUE_MS);});
+  vueObs.observe(g,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["class"]});
+  vueHtml="";envoyer();
+}
+
+/* ---- Affichage ---- */
+const posKey=id=>"defi:fen:"+id;
+function lirePos(id){try{return JSON.parse(localStorage.getItem(posKey(id)));}catch{return null;}}
+function renderAdversaires(){
+  let box=document.getElementById("adv");
+  const actif=!solo&&round&&screen==="play";
+  if(!actif){if(box)box.remove();return;}
+  if(!box){box=document.createElement("div");box.id="adv";document.body.appendChild(box);}
+  const J=jeuxDe(rc());
+  const autres=liveRows.filter(r=>r.uid!==uid&&r.gameId===round.id);
+  const vus=new Set();
+  const petit=innerWidth<700,L=petit?132:196,H=petit?118:168;
+  autres.forEach((r,k)=>{
+    vus.add(r.uid);
+    let f=box.querySelector(`.fen[data-u="${CSS.escape(r.uid)}"]`);
+    if(!f){
+      f=document.createElement("div");f.className="fen";f.dataset.u=r.uid;
+      f.innerHTML=`<div class="fen-t"><b></b><span class="fen-s"></span><button class="fen-m" aria-label="Réduire">–</button></div><div class="fen-c"><div class="fen-in"></div></div>`;
+      box.appendChild(f);
+      // Téléphone : fenêtres réduites (barre de titre seule) en haut, côte à côte ; ordinateur : colonne à droite
+      const p=lirePos(r.uid)||{x:innerWidth-L-12-(petit?k*(L+8):0),y:petit?4:84+k*(H+10)};
+      if(petit&&!lirePos(r.uid))f.classList.add("reduit");
+      placer(f,p.x,p.y);
+      deplacable(f,r.uid);
+      f.querySelector(".fen-m").onclick=e=>{e.stopPropagation();f.classList.toggle("reduit");};
+    }
+    const g=J[Math.min(r.step||0,J.length-1)];
+    f.style.setProperty("--c",r.done?"var(--ink)":g.c);
+    f.querySelector("b").textContent=r.pseudo||"?";
+    f.querySelector(".fen-s").textContent=r.done?`fini · ${r.total} pts`:`${g.name} · ${r.total} pts`;
+    const inn=f.querySelector(".fen-in");
+    const v=r.done?`<p class="fen-fin">Terminé</p>`:(r.vue||"");
+    if(inn.dataset.v!==v){inn.innerHTML=v;inn.dataset.v=v;}
+  });
+  box.querySelectorAll(".fen").forEach(f=>{if(!vus.has(f.dataset.u))f.remove();});
+}
+function placer(f,x,y){
+  const w=f.offsetWidth||196,h=f.offsetHeight||40;
+  x=Math.max(0,Math.min(innerWidth-w,x));y=Math.max(0,Math.min(innerHeight-h,y));
+  f.style.left=x+"px";f.style.top=y+"px";
+}
+function deplacable(f,id){
+  const t=f.querySelector(".fen-t");
+  t.onpointerdown=e=>{
+    if(e.target.closest("button"))return;
+    e.preventDefault();t.setPointerCapture?.(e.pointerId);
+    const dx=e.clientX-f.offsetLeft,dy=e.clientY-f.offsetTop;f.classList.add("bouge");
+    t.onpointermove=m=>placer(f,m.clientX-dx,m.clientY-dy);
+    t.onpointerup=t.onpointercancel=()=>{t.onpointermove=t.onpointerup=t.onpointercancel=null;f.classList.remove("bouge");
+      try{localStorage.setItem(posKey(id),JSON.stringify({x:f.offsetLeft,y:f.offsetTop}));}catch{}};
+  };
+}
+addEventListener("resize",()=>document.querySelectorAll("#adv .fen").forEach(f=>placer(f,f.offsetLeft,f.offsetTop)));
 /* ================= 1. Wordle ================= */
 function mountWordle(el,P,PTS){
   const T=P.wordle,N=T.length,KB=["AZERTYUIOP","QSDFGHJKLM","↵WXCVBN⌫"];
@@ -1019,7 +1174,7 @@ function mountCalcul(el,P,PTS){
   $("#qf").onsubmit=e=>{
     e.preventDefault();if(locked)return;
     const inp=$("#qa");const v=inp.value.trim().replace(",",".");if(v==="")return;
-    const ok=Number(v)===Q[i].a;res[i]=ok;if(ok)pts++;
+    const ok=Number(v)===Q[i].a;res[i]=ok;if(ok)pts++;round.st.partiel=Math.round(PTS*pts/Q.length);
     const m=$("#qmsg");m.textContent=ok?"Juste !":`Raté, c’était ${Q[i].a}`;m.className="msg "+(ok?"ok":"ko");
     inp.value="";i++;draw();
     if(i>=Q.length){locked=true;later(()=>advance(Math.round(PTS*pts/Q.length)),900);}else inp.focus();

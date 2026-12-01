@@ -18,6 +18,7 @@ function watchLive(gid){
   liveUnsub=db.collection("live").where("gameId","==",gid).onSnapshot(s=>{
     liveRows=s.docs.map(d=>({uid:d.id,...d.data()}));
     if(screen==="end")renderStandings();
+    if(screen==="play")renderAdversaires();
     if(screen==="lobby")renderRunning();
     if(isAdmin)checkFinish();
   },()=>{});
@@ -25,7 +26,7 @@ function watchLive(gid){
 function pushLive(){
   if(!db||!uid||!round||solo)return;
   const s=round.st;
-  const data={gameId:round.id,pseudo,total:total(),bonus:s.bonus||0,scores:s.scores,step:s.step,done:!!s.done,time:Math.round(s.time||0)};
+  const data={gameId:round.id,pseudo,total:total(),bonus:s.bonus||0,scores:s.scores,step:s.step,done:!!s.done,time:Math.round(s.time||0),vue:s.done?"":vueHtml};
   writeChain=writeChain.then(()=>db.doc("live/"+uid).set(data)).catch(()=>{canWrite=false;});
 }
 let writeChain=Promise.resolve();

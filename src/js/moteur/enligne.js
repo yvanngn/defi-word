@@ -2,7 +2,7 @@
 // Même interface que window.claude (db.doc / db.collection / room) pour que le reste du jeu n'y voie aucune différence.
 // Table defi_docs (path, coll, data, maj) : voir README. Temps réel par interrogation toutes les POLL_MS.
 const SUPA={url:'https://hhyudxnkuoxzrkfkjipn.supabase.co',key:'sb_publishable_buAHqM4Mu-XuRKMM8uJaNQ_PYZhJZ23',table:'defi_docs'};
-const POLL_MS=2000, RECOUVRE_MS=10000, PRESENCE_MS=8000, PRESENCE_TTL=25000;
+const POLL_MS=2000, POLL_WS_MS=10000, RECOUVRE_MS=10000, PRESENCE_MS=8000, PRESENCE_TTL=25000;
 const supaOn=()=>!!SUPA.key&&typeof fetch==="function"&&/^https?:$/.test(location.protocol);
 const supaH=x=>({apikey:SUPA.key,"Content-Type":"application/json",...(x||{})});
 const supaUrl=q=>`${SUPA.url}/rest/v1/${SUPA.table}${q||""}`;
@@ -59,7 +59,11 @@ function supaDb(){
     maintenant:()=>horloge||Date.now(),   // horloge du serveur (dernier maj vu) pour la présence
     cache
   };
-  setInterval(()=>lire().catch(()=>{}),POLL_MS);
+  // Interrogation : toutes les POLL_MS sans websocket, en filet de sécurité (POLL_WS_MS) quand le websocket est branché
+  let dernierPoll=0;
+  setInterval(()=>{const pas=db.tempsReel?POLL_WS_MS:POLL_MS;if(Date.now()-dernierPoll>=pas-50){dernierPoll=Date.now();lire().catch(()=>{});}},POLL_MS);
+  db.recevoir=rows=>{if(ranger(rows,false))notifier();};
+  db.tempsReel=false;
   return db;
 }
 
@@ -101,6 +105,28 @@ async function initSupa(){
   db=supaDb();await db.lire();
   uid=uidLocal();
   room=supaRoom(db);
+  supaTempsReel(db);
   user={id:async()=>uid,canEdit:adminLocal};
   enLigne=true;
+}
+
+/* ---- Websocket Supabase Realtime (protocole Phoenix) : chaque écriture arrive aussitôt chez tous ----
+   Prérequis SQL : alter publication supabase_realtime add table defi_docs;  Coupure : reconnexion, et l'interrogation reprend toutes les 2 s. */
+function supaTempsReel(db){
+  if(typeof WebSocket!=="function")return;
+  let ws=null,ref=0,hb=null,essai=0;
+  const envoyer=(topic,event,payload)=>{if(ws&&ws.readyState===1)ws.send(JSON.stringify({topic,event,payload,ref:String(++ref)}));};
+  const ouvrir=()=>{
+    ws=new WebSocket(SUPA.url.replace(/^http/,"ws")+"/realtime/v1/websocket?apikey="+encodeURIComponent(SUPA.key)+"&vsn=1.0.0");
+    ws.onopen=()=>{essai=0;
+      envoyer("realtime:defi","phx_join",{config:{broadcast:{self:false},presence:{key:""},postgres_changes:[{event:"*",schema:"public",table:SUPA.table}]}});
+      hb=setInterval(()=>envoyer("phoenix","heartbeat",{}),25000);};
+    ws.onmessage=e=>{let m;try{m=JSON.parse(e.data);}catch{return;}
+      if(m.event==="phx_reply"&&m.topic==="realtime:defi"&&m.payload?.status==="ok")db.tempsReel=true;
+      if(m.event==="phx_reply"&&m.payload?.status==="error")db.tempsReel=false;
+      if(m.event==="postgres_changes"){const r=m.payload?.data?.record;if(r&&r.path)db.recevoir([r]);}
+      if(m.event==="phx_error"||m.event==="phx_close")ws.close();};
+    ws.onclose=()=>{db.tempsReel=false;clearInterval(hb);setTimeout(ouvrir,Math.min(30000,1000*2**essai++));};
+  };
+  ouvrir();
 }

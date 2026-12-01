@@ -2,6 +2,7 @@
 function logo(){return `<div class="logo" aria-hidden="true"><span>D</span><span>É</span><span>F</span><span>I</span></div>`;}
 function render(){
   clearInterval(timerId); if(screen!=="play")keyHandler=null;
+  renderAdversaires();
   if(screen==="loading"){app.innerHTML=`${logo()}<p class="tag">Connexion au salon…</p>`;return;}
   if(screen==="pseudo")return renderPseudo();
   if(screen==="lobby")return renderLobby();
@@ -28,7 +29,7 @@ function renderOffline(){
   app.innerHTML=`${logo()}<p class="tag">Mode solo</p>
   <div class="card"><p style="margin-top:0">Le salon multijoueur n’est pas disponible dans cette vue : ouvre le jeu depuis son lien claude.ai en étant connecté. En attendant, tu peux t’entraîner seul (hors classement).</p>
   <button class="btn big" id="solo" style="--c:var(--green)">Jouer en solo</button></div>
-  <div class="card"><h2>Au programme <small>${maxDe(cfg)} pts max, ${dureeTxt(cfg.temps)}</small></h2>${stepsHtml()}<button class="btn ghost small" id="reglages" style="margin-top:10px">⚙ Réglages</button></div>`;
+  <div class="card"><h2>Au programme <small>${maxDe(cfg)} pts max, ${modeTxt(cfg)}</small></h2>${stepsHtml()}<button class="btn ghost small" id="reglages" style="margin-top:10px">⚙ Réglages</button></div>`;
   $("#reglages").onclick=()=>{screen="config";render();};
   $("#solo").onclick=()=>{const {puzzle}=generatePuzzles(null);beginRound({id:"solo-"+Date.now(),number:0,startedAt:Date.now(),...puzzle,cfg});};
 }
@@ -44,7 +45,7 @@ function renderLobby(){
   <div class="card" id="running" hidden></div>
   <div class="card"><h2>Salon <small id="pcount"></small></h2><ul class="people" id="people"></ul>
     <div class="lobby-actions" id="actions"></div></div>
-  <div class="card"><h2>Au programme <small>${maxDe(cfg)} pts max, ${dureeTxt(cfg.temps)}</small></h2>${stepsHtml()}${isAdmin?`<button class="btn ghost small" id="reglages" style="margin-top:10px">⚙ Réglages de la partie</button>`:""}</div>
+  <div class="card"><h2>Au programme <small>${maxDe(cfg)} pts max, ${modeTxt(cfg)}</small></h2>${stepsHtml()}${isAdmin?`<button class="btn ghost small" id="reglages" style="margin-top:10px">⚙ Réglages de la partie</button>`:""}</div>
   <div class="card"><div class="tabs" role="tablist">
     <button class="tab" role="tab" data-t="records" aria-selected="${tab==="records"}">Records</button>
     <button class="tab" role="tab" data-t="history" aria-selected="${tab==="history"}">Dernières parties</button></div>

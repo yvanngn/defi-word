@@ -226,6 +226,27 @@ async def reglages(nav):
         await page.keyboard.press(ch)
     await attendre_etape(page, 1)
     verif(await page.evaluate('round.st.scores[0]') == 0, 'Pendu perdu après 7 erreurs : 0 pt')
+    # Mode à la chaîne : 10 s par épreuve, calcul partiel gardé quand le chrono tombe, décompte à la fin
+    await page.click('#skip'); await page.wait_for_function('screen==="play"')
+    await page.evaluate('round.st.start=Date.now()-1e6'); await page.wait_for_function('screen==="end"', timeout=4000)
+    await page.evaluate('cfg=cfgNorm({chaine:true,tempsEpreuve:10,jeux:["calcul","pendu"],pts:{calcul:10,pendu:10},bonusParfait:0});screen="offline";render()')
+    verif('à la chaîne, 10 s par épreuve' in await page.inner_text('#app'), 'programme : mode à la chaîne affiché')
+    await lancer_solo(page)
+    verif(await page.evaluate('rc().temps') == 20 and (await page.inner_text('#clock')) in ('0:10', '0:09'), 'à la chaîne : chrono de 10 s par épreuve')
+    Q = await page.evaluate('round.p.quiz')
+    for q in Q[:2]:
+        await page.fill('#qa', str(q['a'])); await page.press('#qa', 'Enter')
+    await page.evaluate('round.st.stepStart=Date.now()-11000')
+    await attendre_etape(page, 1)
+    verif(await page.evaluate('round.st.scores[0]') == 4 and await page.inner_text('.stage-head h2') == 'Pendu', 'chrono de l’épreuve écoulé : points partiels gardés, épreuve suivante')
+    verif((await page.inner_text('#clock')) in ('0:10', '0:09'), 'chrono relancé pour l’épreuve suivante')
+    await page.evaluate('round.st.stepStart=Date.now()-11000')
+    await page.wait_for_function('screen==="end"', timeout=4000)
+    verif(await page.inner_text('#tot') == '0', 'décompte : part de 0')
+    await page.wait_for_function('document.querySelector("#tot").textContent==="4"&&!document.querySelector("#cheer").hidden', timeout=6000)
+    verif(await page.evaluate('[...document.querySelectorAll(".recap .sc")].map(e=>e.textContent).join()') == '4/10,0/10', 'décompte : scores de chaque épreuve puis total')
+    r = await page.evaluate('[cfgNorm({chaine:true,bonusTemps:true,tempsEpreuve:3,jeux:["wordle"]}).bonusTemps,cfgNorm({chaine:true,tempsEpreuve:3}).tempsEpreuve]')
+    verif(r == [False, 10], 'à la chaîne : pas de bonus temps, 10 s minimum')
     verif(err == [], 'aucune erreur JS ' + str(err))
     await ctx.close()
 
@@ -262,7 +283,15 @@ import json, datetime, urllib.parse
 SITE = 'http://localhost:8765/'  # localhost = contexte sécurisé (WebCrypto), comme https
 
 class FauxSupa:
-    def __init__(self): self.rows = {}; self.n = 0
+    def __init__(self): self.rows = {}; self.n = 0; self.ws = []
+    # Faux Supabase Realtime : répond au phx_join et diffuse chaque écriture (postgres_changes)
+    def websocket(self, ws):
+        self.ws.append(ws)
+        def recu(m):
+            m = json.loads(m)
+            if m['event'] == 'phx_join':
+                ws.send(json.dumps({'topic': m['topic'], 'event': 'phx_reply', 'ref': m['ref'], 'payload': {'status': 'ok', 'response': {}}}))
+        ws.on_message(recu)
     def maj(self):
         self.n += 1
         return (datetime.datetime(2026, 1, 1) + datetime.timedelta(milliseconds=self.n)).isoformat(timespec='milliseconds') + '+00:00'
@@ -277,6 +306,9 @@ class FauxSupa:
             return await route.fulfill(status=200, content_type='application/json', body=json.dumps(rows))
         if req.method == 'POST':
             b = json.loads(req.post_data); b['maj'] = self.maj(); self.rows[b['path']] = b
+            for w in list(self.ws):
+                try: w.send(json.dumps({'topic': 'realtime:defi', 'event': 'postgres_changes', 'ref': None, 'payload': {'data': {'type': 'UPDATE', 'table': 'defi_docs', 'record': b}}}))
+                except Exception: pass
             return await route.fulfill(status=201, content_type='application/json', body=json.dumps([b]))
         await route.fulfill(status=204, body='')
 
@@ -285,6 +317,7 @@ async def ouvrir_en_ligne(nav, faux, pseudo):
     html = open(PAGE[7:], encoding='utf-8').read()
     await ctx.route(SITE + '**', lambda r: r.fulfill(status=200, content_type='text/html', body=html))
     await ctx.route('https://hhyudxnkuoxzrkfkjipn.supabase.co/**', faux.route)
+    await ctx.route_web_socket('wss://hhyudxnkuoxzrkfkjipn.supabase.co/**', faux.websocket)
     page = await ctx.new_page(); err = []
     page.on('pageerror', lambda e: err.append(str(e)))
     await page.goto(SITE)
@@ -329,6 +362,28 @@ async def enligne(nav):
         await b.fill('#qa', str(q['a'])); await b.press('#qa', 'Enter')
     await b.wait_for_function('round.st.step===1', timeout=5000)
     await a.wait_for_function('liveRows.some(r=>r.pseudo==="Lucy"&&r.total===10)', timeout=8000)
+    verif(await a.evaluate('db.tempsReel') and await b.evaluate('db.tempsReel'), 'websocket temps réel branché')
+    # Fenêtre de Lucy chez l'admin : son écran de Pendu, flouté, sans lettre lisible
+    await a.wait_for_function('document.querySelectorAll("#adv .fen").length===1&&document.querySelector("#adv .fen-in .pl")', timeout=6000)
+    f = a.locator('#adv .fen')
+    verif('Lucy' in await f.locator('.fen-t').inner_text() and 'Pendu' in await f.locator('.fen-t').inner_text(), 'fenêtre adversaire : pseudo et épreuve en cours')
+    vue = await a.evaluate('document.querySelector("#adv .fen-in").innerHTML')
+    P2 = await b.evaluate('round.p.pendu')
+    verif(P2.upper() not in vue.upper() and not any(ch.isalnum() for ch in await a.evaluate('document.querySelector("#adv .fen-in").textContent')), 'fenêtre adversaire : aucune lettre ni chiffre lisible')
+    verif('blur' in await a.evaluate('getComputedStyle(document.querySelector("#adv .fen-in")).filter'), 'fenêtre adversaire floutée')
+    verif(await b.locator('#adv .fen').count() == 1, 'chacun voit la fenêtre de l’autre')
+    # Lucy joue une lettre : la fenêtre change vite (websocket, l'interrogation n'a lieu que toutes les 10 s)
+    avant = await a.evaluate('document.querySelector("#adv .fen-in").innerHTML')
+    await b.keyboard.press(P2[0].upper())
+    await a.wait_for_function(f'document.querySelector("#adv .fen-in").innerHTML!=={json.dumps(avant)}', timeout=3000)
+    verif(True, 'fenêtre adversaire mise à jour en temps réel')
+    # Déplacement à la main, position retenue
+    bx = await f.locator('.fen-t').bounding_box()
+    await a.mouse.move(bx['x'] + 20, bx['y'] + 8); await a.mouse.down(); await a.mouse.move(120, 300, steps=4); await a.mouse.up()
+    pos = await a.evaluate('JSON.parse(localStorage.getItem("defi:fen:"+document.querySelector("#adv .fen").dataset.u))')
+    verif(pos and abs(pos['x'] - 100) < 30 and abs(pos['y'] - 292) < 30, 'fenêtre déplacée à la main, position retenue ' + str(pos))
+    await f.locator('.fen-m').click()
+    verif(await a.evaluate('document.querySelector("#adv .fen").classList.contains("reduit")'), 'fenêtre réductible')
     verif(True, 'classement en direct : score de Lucy visible chez l’admin')
     for p in (a, b): await p.evaluate('round.st.start=Date.now()-(rc().temps+1)*1000')
     await a.wait_for_function('history.length===1', timeout=15000)

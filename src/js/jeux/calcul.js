@@ -8,7 +8,7 @@ function mountCalcul(el,P,PTS){
   $("#qf").onsubmit=e=>{
     e.preventDefault();if(locked)return;
     const inp=$("#qa");const v=inp.value.trim().replace(",",".");if(v==="")return;
-    const ok=Number(v)===Q[i].a;res[i]=ok;if(ok)pts++;
+    const ok=Number(v)===Q[i].a;res[i]=ok;if(ok)pts++;round.st.partiel=Math.round(PTS*pts/Q.length);
     const m=$("#qmsg");m.textContent=ok?"Juste !":`Raté, c’était ${Q[i].a}`;m.className="msg "+(ok?"ok":"ko");
     inp.value="";i++;draw();
     if(i>=Q.length){locked=true;later(()=>advance(Math.round(PTS*pts/Q.length)),900);}else inp.focus();
