@@ -2,11 +2,11 @@
 async function init(){
   render();
   const claude=!!(window.claude&&window.claude.use);
-  if(!claude&&!supaOn()){offline();return;}
+  if(!claude&&!serveurOn()){offline();return;}
   const guard=setTimeout(()=>{if(!db)offline();},10000);
   try{
     if(claude)[db,user,room]=await Promise.all([window.claude.use("db"),window.claude.use("user"),window.claude.use("room")]);
-    else await initSupa();
+    else await initServeur();
     clearTimeout(guard);
     if(!db||!user){offline();return;}
     uid=await user.id();

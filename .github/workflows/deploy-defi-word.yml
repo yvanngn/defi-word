@@ -1,6 +1,6 @@
 name: Déploiement Le Défi (zedtk.com/defi-word)
 
-# À chaque push sur main : index.html est reconstruit et copié sur le VPS.
+# À chaque push sur main : le serveur est testé avec une vraie base PostgreSQL, puis index.html et serveur/ sont copiés sur le VPS.
 # Secrets à créer dans ce dépôt (Settings → Secrets and variables → Actions) :
 #   VPS_HOST     : 179.237.81.198
 #   VPS_SSH_KEY  : clé privée de déploiement (la même que pour sprite-editor)
@@ -18,7 +18,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  serveur:
+    name: Tests du serveur
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: test, POSTGRES_DB: defi_test }
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - working-directory: serveur
+        env: { DATABASE_URL: 'postgres://postgres:test@localhost:5432/defi_test' }
+        run: npm ci --no-audit --no-fund && npm test
+
   deploy:
+    needs: serveur
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -52,3 +71,11 @@ jobs:
             exit 1
           fi
           rsync -az -e "ssh -i ~/deploy_key" index.html deploy@"$HOST":/var/www/zedtk/defi-word/
+
+      - name: Serveur multijoueur
+        env:
+          HOST: ${{ secrets.VPS_HOST }}
+        run: |
+          if ! ssh -i ~/deploy_key deploy@"$HOST" test -d /srv/defi-word-server; then echo "::warning::Serveur multijoueur pas encore installé sur le VPS (deploy/setup-serveur-defi.sh) : seul le jeu est mis à jour."; exit 0; fi
+          rsync -az --delete --exclude node_modules --exclude test --exclude .env -e "ssh -i ~/deploy_key" serveur/ deploy@"$HOST":/srv/defi-word-server/
+          ssh -i ~/deploy_key deploy@"$HOST" "cd /srv/defi-word-server && npm ci --omit=dev --no-audit --no-fund && sudo /usr/bin/systemctl restart defi-word && sleep 2 && systemctl is-active defi-word"

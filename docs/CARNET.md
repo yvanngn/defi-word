@@ -18,7 +18,7 @@ Un défi de mots quotidien en 3 minutes (`TOTAL = 180` s), à jouer seul ou à p
 | Pendu | `jeux/pendu.js` | ✅ (codé et compté dans les énigmes restantes) |
 
 ## 3. Ce qui existe
-- Salon multijoueur et classement : `window.claude` sur claude.ai, sinon Supabase (table `defi_docs`), sinon mode solo.
+- Salon multijoueur et classement : `window.claude` sur claude.ai, sinon serveur du Défi sur le VPS (`serveur/`, PostgreSQL ; remplace Supabase depuis le 01/12), sinon mode solo.
 - Mode admin : clôture automatique de la partie après `GRACE = 15` s.
 - Énigmes déjà jouées mémorisées (`meta/used`) pour ne pas resservir les mêmes ; le salon affiche combien il en reste.
 - Thèmes, lexique thématique et dictionnaire compressé.
@@ -32,3 +32,6 @@ Un défi de mots quotidien en 3 minutes (`TOTAL = 180` s), à jouer seul ou à p
 
 ## 6. Abandonné
 - (rien de noté pour l'instant)
+
+## Séances
+- 01/12 : Supabase remplacé par `serveur/` (API + websocket + PostgreSQL, port 3300, zedtk.com/defi-word/api). Mot de passe admin dans `/etc/defi-word/env`. Installation VPS : `deploy/setup-serveur-defi.sh` ⏳ (à lancer par Yvan). Anciennes parties Supabase non reprises.

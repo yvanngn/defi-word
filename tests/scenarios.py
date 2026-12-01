@@ -278,46 +278,56 @@ async def admin(nav):
     verif(err == [], 'aucune erreur JS ' + str(err))
     await ctx.close()
 
-# ---------- Faux Supabase (PostgREST minimal, en mémoire) pour le mode en ligne ----------
-import json, datetime, urllib.parse
-SITE = 'http://localhost:8765/'  # localhost = contexte sécurisé (WebCrypto), comme https
+# ---------- Faux serveur du Défi (API et websocket de serveur/, en mémoire) pour le mode en ligne ----------
+import json, datetime, re, urllib.parse
+SITE = 'https://yvanngn.github.io/defi-word/'
+API = 'https://zedtk.com/defi-word/api'
+JETON = 'jeton-admin'
+ADMIN_SEUL = re.compile(r'^(config/main|game/current|stats/main|meta/used|games/.+)$')
 
-class FauxSupa:
-    def __init__(self): self.rows = {}; self.n = 0; self.ws = []
-    # Faux Supabase Realtime : répond au phx_join et diffuse chaque écriture (postgres_changes)
-    def websocket(self, ws):
-        self.ws.append(ws)
-        def recu(m):
-            m = json.loads(m)
-            if m['event'] == 'phx_join':
-                ws.send(json.dumps({'topic': m['topic'], 'event': 'phx_reply', 'ref': m['ref'], 'payload': {'status': 'ok', 'response': {}}}))
-        ws.on_message(recu)
+class FauxServeur:
+    def __init__(self): self.rows = {}; self.n = 0; self.ws = []; self.coupe = False; self.refus = []
+    async def websocket(self, ws):
+        if self.coupe: return await ws.close()
+        self.ws.append(ws); ws.send(json.dumps({'type': 'pret'}))
+    async def couper(self):
+        self.coupe = True
+        for w in self.ws:
+            try: await w.close()
+            except Exception: pass
+        self.ws = []
     def maj(self):
         self.n += 1
-        return (datetime.datetime(2026, 1, 1) + datetime.timedelta(milliseconds=self.n)).isoformat(timespec='milliseconds') + '+00:00'
+        return (datetime.datetime(2026, 1, 1) + datetime.timedelta(milliseconds=self.n)).isoformat(timespec='milliseconds') + 'Z'
     async def route(self, route):
         req = route.request; u = urllib.parse.urlparse(req.url); q = urllib.parse.parse_qs(u.query)
-        if req.method == 'GET':
-            rows = list(self.rows.values())
-            if 'maj' in q:
-                d = datetime.datetime.fromisoformat(q['maj'][0][4:].replace('Z', '+00:00'))
-                rows = [r for r in rows if datetime.datetime.fromisoformat(r['maj']) >= d]
-            rows.sort(key=lambda r: r['maj'])
-            return await route.fulfill(status=200, content_type='application/json', body=json.dumps(rows))
-        if req.method == 'POST':
-            b = json.loads(req.post_data); b['maj'] = self.maj(); self.rows[b['path']] = b
-            for w in list(self.ws):
-                try: w.send(json.dumps({'topic': 'realtime:defi', 'event': 'postgres_changes', 'ref': None, 'payload': {'data': {'type': 'UPDATE', 'table': 'defi_docs', 'record': b}}}))
-                except Exception: pass
-            return await route.fulfill(status=201, content_type='application/json', body=json.dumps([b]))
-        await route.fulfill(status=204, body='')
+        async def repondre(code, v):
+            await route.fulfill(status=code, content_type='application/json', body=json.dumps(v),
+                                headers={'Access-Control-Allow-Origin': 'https://yvanngn.github.io', 'Access-Control-Allow-Headers': 'Content-Type, Authorization'})
+        if req.method == 'OPTIONS': return await repondre(204, None)
+        jeton = req.headers.get('authorization', '').replace('Bearer ', '')
+        if u.path.endswith('/docs') and req.method == 'GET':
+            d = datetime.datetime.fromisoformat(q['depuis'][0].replace('Z', '+00:00'))
+            rows = [r for r in self.rows.values() if datetime.datetime.fromisoformat(r['maj'].replace('Z', '+00:00')) >= d]
+            return await repondre(200, sorted(rows, key=lambda r: r['maj']))
+        b = json.loads(req.post_data or '{}')
+        if u.path.endswith('/admin'):
+            if jeton == JETON or (not jeton and b.get('mdp') == 'secret'): return await repondre(200, {'jeton': JETON})
+            return await repondre(401, {'erreur': 'Accès refusé'})
+        if ADMIN_SEUL.match(b['path']) and jeton != JETON:
+            self.refus.append(b['path']); return await repondre(401 if jeton else 403, {'erreur': 'Réservé à l’admin'})
+        row = {'path': b['path'], 'data': b['data'], 'maj': self.maj()}; self.rows[b['path']] = row
+        for w in list(self.ws):
+            try: w.send(json.dumps({'type': 'doc', 'row': row}))
+            except Exception: pass
+        await repondre(200, [row])
 
 async def ouvrir_en_ligne(nav, faux, pseudo):
     ctx = await nav.new_context()
     html = open(PAGE[7:], encoding='utf-8').read()
     await ctx.route(SITE + '**', lambda r: r.fulfill(status=200, content_type='text/html', body=html))
-    await ctx.route('https://hhyudxnkuoxzrkfkjipn.supabase.co/**', faux.route)
-    await ctx.route_web_socket('wss://hhyudxnkuoxzrkfkjipn.supabase.co/**', faux.websocket)
+    await ctx.route(API + '/**', faux.route)
+    await ctx.route_web_socket(API.replace('https', 'wss') + '/ws', faux.websocket)
     page = await ctx.new_page(); err = []
     page.on('pageerror', lambda e: err.append(str(e)))
     await page.goto(SITE)
@@ -328,20 +338,24 @@ async def ouvrir_en_ligne(nav, faux, pseudo):
     return ctx, page, err
 
 async def enligne(nav):
-    """GitHub Pages + Supabase : deux joueurs, présence, admin par mot de passe, partie commune et classement."""
-    faux = FauxSupa()
+    """GitHub Pages + serveur du Défi : deux joueurs, présence, admin par mot de passe, partie commune et classement."""
+    faux = FauxServeur()
     c1, a, ea = await ouvrir_en_ligne(nav, faux, 'Yvan')
     c2, b, eb = await ouvrir_en_ligne(nav, faux, 'Lucy')
     verif(await a.evaluate('enLigne&&!solo&&!isAdmin'), 'en ligne : salon multijoueur, pas encore admin')
     await a.wait_for_function('lobbyPeople().length===2', timeout=12000)
     verif(True, 'présence : chacun voit les 2 joueurs')
-    # Admin : le premier mot de passe devient celui de l'admin ; un autre est refusé
+    # Admin : seul le mot de passe du serveur est accepté
     await a.click('#admo'); await a.fill('#admp', 'secret'); await a.press('#admp', 'Enter')
     await a.wait_for_selector('#launch')
-    verif(await a.evaluate('isAdmin') and 'meta/admin' in faux.rows and 'secret' not in json.dumps(faux.rows), 'admin : mot de passe enregistré sous forme d’empreinte')
+    stocke = await a.evaluate('JSON.stringify(localStorage)')
+    verif(await a.evaluate('isAdmin') and JETON in stocke and 'secret' not in stocke and 'secret' not in json.dumps(faux.rows), 'admin : jeton gardé, mot de passe jamais stocké')
     await b.click('#admo'); await b.fill('#admp', 'autre'); await b.press('#admp', 'Enter')
     await b.wait_for_function('document.querySelector("#admm").textContent.includes("incorrect")')
     verif(not await b.evaluate('isAdmin'), 'admin : mauvais mot de passe refusé')
+    # Écriture réservée tentée par un joueur : refusée par le serveur et annulée à l'écran
+    r = await b.evaluate('db.doc("meta/used").set({count:99}).then(()=>"ok",e=>e.message)')
+    verif('403' in r and 'meta/used' not in faux.rows and await b.evaluate('!db.cache.has("meta/used")'), 'joueur : écriture réservée refusée par le serveur ' + r)
     # Lucy se déclare prête, Yvan règle (Pendu + Calcul) et lance
     await b.click('#rdy')
     await a.wait_for_function('lobbyPeople().some(p=>p.pseudo==="Lucy"&&p.ready)', timeout=12000)
@@ -392,10 +406,23 @@ async def enligne(nav):
     await a.wait_for_function('game.status==="finished"', timeout=5000)
     await b.wait_for_function('game.status==="finished"', timeout=6000)
     verif(True, 'partie close, chez tous les joueurs')
+    # Websocket coupé : interrogation de secours toutes les 2 s, puis reconnexion
+    await faux.couper()
+    await a.wait_for_function('!db.tempsReel', timeout=3000)
+    await b.evaluate('db.doc("players/"+uid).set({pseudo:"Lucy2"})')
+    await a.wait_for_function('db.cache.get("players/"+JSON.parse(%s))?.data.pseudo==="Lucy2"' % json.dumps(json.dumps(await b.evaluate('uid'))), timeout=5000)
+    verif(True, 'websocket coupé : l’interrogation de secours prend le relais')
+    faux.coupe = False
+    await a.wait_for_function('db.tempsReel', timeout=35000)
+    verif(True, 'websocket rebranché')
     # Rechargement : l'admin le reste, l'identité est conservée
     uid = await a.evaluate('uid'); await a.reload()
     await a.wait_for_function('screen==="lobby"', timeout=15000)
     verif(await a.evaluate('isAdmin') and await a.evaluate('uid') == uid, 'rechargement : même joueur, toujours admin')
+    # Jeton périmé (mot de passe changé sur le serveur) : les droits d'admin tombent
+    await a.evaluate('localStorage.setItem("defi:admin","perime")'); await a.reload()
+    await a.wait_for_function('screen==="lobby"', timeout=15000)
+    verif(not await a.evaluate('isAdmin') and await a.evaluate('localStorage.getItem("defi:admin")') is None, 'jeton périmé : retour joueur')
     verif(ea == [] and eb == [], 'aucune erreur JS ' + str(ea + eb))
     await c1.close(); await c2.close()
 

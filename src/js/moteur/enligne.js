@@ -1,14 +1,15 @@
-/* ================= Multijoueur hors claude.ai : Supabase ================= */
+/* ================= Multijoueur hors claude.ai : serveur du Défi (dossier serveur/) ================= */
 // Même interface que window.claude (db.doc / db.collection / room) pour que le reste du jeu n'y voie aucune différence.
-// Table defi_docs (path, coll, data, maj) : voir README. Temps réel par interrogation toutes les POLL_MS.
-const SUPA={url:'https://hhyudxnkuoxzrkfkjipn.supabase.co',key:'sb_publishable_buAHqM4Mu-XuRKMM8uJaNQ_PYZhJZ23',table:'defi_docs'};
-const POLL_MS=2000, POLL_WS_MS=10000, RECOUVRE_MS=10000, PRESENCE_MS=8000, PRESENCE_TTL=25000;
-const supaOn=()=>!!SUPA.key&&typeof fetch==="function"&&/^https?:$/.test(location.protocol);
-const supaH=x=>({apikey:SUPA.key,"Content-Type":"application/json",...(x||{})});
-const supaUrl=q=>`${SUPA.url}/rest/v1/${SUPA.table}${q||""}`;
+// Documents (path, data, maj) gardés en PostgreSQL. Temps réel par websocket, interrogation toutes les POLL_MS s'il est coupé.
+const SERVEUR={url:'https://zedtk.com/defi-word/api'};
+const POLL_MS=2000, POLL_WS_MS=10000, RECOUVRE_MS=10000, PRESENCE_MS=8000, PRESENCE_TTL=25000, SILENCE_MS=60000;
+const serveurOn=()=>!!SERVEUR.url&&typeof fetch==="function"&&/^https?:$/.test(location.protocol);
 const cloneJ=v=>v===undefined?undefined:JSON.parse(JSON.stringify(v));
+// Requête vers le serveur ; le jeton d'admin est joint s'il y en a un
+const appel=(chemin,corps)=>{const j=jetonAdmin(),h={};if(corps){h["Content-Type"]="application/json";if(j)h.Authorization="Bearer "+j;}
+  return fetch(SERVEUR.url+chemin,corps?{method:"POST",headers:h,body:JSON.stringify(corps)}:{cache:"no-store"});};   // même URL à chaque tour : jamais de cache
 
-function supaDb(){
+function serveurDb(){
   const cache=new Map();        // path → {data, maj}
   const subs=new Set();         // fonctions rappelées après chaque mise à jour du cache
   let dernier="1970-01-01T00:00:00Z",horloge=0;   // dernier maj serveur vu (lecture incrémentale)
@@ -22,15 +23,21 @@ function supaDb(){
   async function lire(){
     // Fenêtre de recouvrement : les transactions validées un peu après leur horodatage sont relues
     const depuis=new Date(Math.max(0,Date.parse(dernier)-RECOUVRE_MS)).toISOString();
-    const r=await fetch(supaUrl(`?select=path,data,maj&maj=gte.${encodeURIComponent(depuis)}&order=maj.asc`),{headers:supaH(),cache:"no-store"});   // même URL à chaque tour : jamais de cache
-    if(!r.ok)throw new Error("Supabase "+r.status);
+    const r=await appel("/docs?depuis="+encodeURIComponent(depuis));
+    if(!r.ok)throw new Error("Serveur "+r.status);
     if(ranger(await r.json()))notifier();
   }
   async function ecrire(path,data){
-    cache.set(path,{data:cloneJ(data),maj:cache.get(path)?.maj||dernier});notifier();
-    const coll=path.split("/")[0];
-    const r=await fetch(supaUrl("?on_conflict=path"),{method:"POST",headers:supaH({Prefer:"resolution=merge-duplicates,return=representation"}),body:JSON.stringify({path,coll,data})});
-    if(!r.ok)throw new Error("Écriture refusée ("+r.status+")");
+    const avant=cache.get(path),local={data:cloneJ(data),maj:avant?.maj||dernier};
+    cache.set(path,local);notifier();
+    const r=await appel("/docs",{path,data});
+    if(!r.ok){
+      if(r.status===401||r.status===403){   // réservé à l’admin : l’écriture affichée par avance est annulée
+        if(cache.get(path)===local){if(avant)cache.set(path,avant);else cache.delete(path);notifier();}
+        if(r.status===401)oublierAdmin();
+      }
+      throw new Error("Écriture refusée ("+r.status+")");
+    }
     ranger(await r.json(),false);
   }
   // Abonnement : rappel immédiat puis à chaque changement réel du résultat
@@ -68,7 +75,7 @@ function supaDb(){
 }
 
 // Présence (remplace room) : presence/<uid> réécrit toutes les PRESENCE_MS ; présent si vu il y a moins de PRESENCE_TTL
-function supaRoom(db){
+function serveurRoom(db){
   let pres=null,cbs=[];
   const peersDe=()=>{const now=db.maintenant();
     return [...db.cache.entries()].filter(([k,r])=>k.startsWith("presence/")&&now-Date.parse(r.maj)<PRESENCE_TTL&&r.data?.pseudo)
@@ -81,52 +88,55 @@ function supaRoom(db){
   };
 }
 
-// Identité locale (pas de compte) et droits d'admin par mot de passe (empreinte SHA-256 dans meta/admin)
+// Identité locale (pas de compte) et droits d'admin : le mot de passe est vérifié par le serveur, qui rend un jeton
 function uidLocal(){let u=null;try{u=localStorage.getItem("defi:uid");}catch{}
   if(!u){u="u"+Math.random().toString(36).slice(2,10)+Date.now().toString(36);try{localStorage.setItem("defi:uid",u);}catch{}}return u;}
-async function empreinte(t){const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode("defi:"+t));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");}
+let jetonMemoire=null;   // si le stockage du navigateur est indisponible
+function jetonAdmin(){try{return localStorage.getItem("defi:admin")||jetonMemoire;}catch{return jetonMemoire;}}
+function garderJeton(j){jetonMemoire=j;try{j?localStorage.setItem("defi:admin",j):localStorage.removeItem("defi:admin");}catch{}}
+function oublierAdmin(){garderJeton(null);if(isAdmin){isAdmin=false;if(screen==="lobby")render();}}
 async function adminLocal(){
-  let h=null;try{h=localStorage.getItem("defi:admin");}catch{}
-  if(!h)return false;const a=await db.doc("meta/admin").get();return a.exists&&a.data().h===h;
+  if(!jetonAdmin())return false;
+  const r=await appel("/admin",{});
+  if(r.status===401)garderJeton(null);
+  return r.ok;
 }
-// Premier mot de passe saisi = mot de passe admin ; ensuite il faut le même
 async function devenirAdmin(mdp){
   mdp=String(mdp||"").trim();if(mdp.length<4)return "4 caractères minimum.";
-  const h=await empreinte(mdp),a=await db.doc("meta/admin").get();
-  if(a.exists&&a.data().h!==h)return "Mot de passe incorrect.";
-  if(!a.exists)await db.doc("meta/admin").set({h});
-  try{localStorage.setItem("defi:admin",h);}catch{}
+  garderJeton(null);
+  const r=await appel("/admin",{mdp});
+  if(!r.ok)return {401:"Mot de passe incorrect.",429:"Trop d’essais : réessaie dans 10 minutes.",503:"Admin non configuré sur le serveur."}[r.status]||"Connexion impossible.";
+  garderJeton((await r.json()).jeton);
   isAdmin=true;
   db.doc("meta/used").onSnapshot(s=>{usedMeta=s.exists?s.data():null;if(screen==="lobby")renderAdminInfo();},()=>{});
   return "";
 }
 
-async function initSupa(){
-  db=supaDb();await db.lire();
+async function initServeur(){
+  db=serveurDb();await db.lire();
   uid=uidLocal();
-  room=supaRoom(db);
-  supaTempsReel(db);
+  room=serveurRoom(db);
+  serveurTempsReel(db);
   user={id:async()=>uid,canEdit:adminLocal};
   enLigne=true;
 }
 
-/* ---- Websocket Supabase Realtime (protocole Phoenix) : chaque écriture arrive aussitôt chez tous ----
-   Prérequis SQL : alter publication supabase_realtime add table defi_docs;  Coupure : reconnexion, et l'interrogation reprend toutes les 2 s. */
-function supaTempsReel(db){
+/* ---- Websocket : chaque écriture arrive aussitôt chez tous. Coupure : reconnexion, et l'interrogation reprend toutes les 2 s. */
+function serveurTempsReel(db){
   if(typeof WebSocket!=="function")return;
-  let ws=null,ref=0,hb=null,essai=0;
-  const envoyer=(topic,event,payload)=>{if(ws&&ws.readyState===1)ws.send(JSON.stringify({topic,event,payload,ref:String(++ref)}));};
+  let essai=0;
   const ouvrir=()=>{
-    ws=new WebSocket(SUPA.url.replace(/^http/,"ws")+"/realtime/v1/websocket?apikey="+encodeURIComponent(SUPA.key)+"&vsn=1.0.0");
-    ws.onopen=()=>{essai=0;
-      envoyer("realtime:defi","phx_join",{config:{broadcast:{self:false},presence:{key:""},postgres_changes:[{event:"*",schema:"public",table:SUPA.table}]}});
-      hb=setInterval(()=>envoyer("phoenix","heartbeat",{}),25000);};
-    ws.onmessage=e=>{let m;try{m=JSON.parse(e.data);}catch{return;}
-      if(m.event==="phx_reply"&&m.topic==="realtime:defi"&&m.payload?.status==="ok")db.tempsReel=true;
-      if(m.event==="phx_reply"&&m.payload?.status==="error")db.tempsReel=false;
-      if(m.event==="postgres_changes"){const r=m.payload?.data?.record;if(r&&r.path)db.recevoir([r]);}
-      if(m.event==="phx_error"||m.event==="phx_close")ws.close();};
-    ws.onclose=()=>{db.tempsReel=false;clearInterval(hb);setTimeout(ouvrir,Math.min(30000,1000*2**essai++));};
+    const ws=new WebSocket(SERVEUR.url.replace(/^http/,"ws")+"/ws");
+    let veille=null,fini=false;
+    const couper=()=>{if(fini)return;fini=true;clearTimeout(veille);db.tempsReel=false;ws.close();db.lire().catch(()=>{});
+      setTimeout(ouvrir,Math.min(30000,1000*2**essai++));};
+    // Aucun message (le serveur en envoie toutes les 25 s) : connexion morte, même si le navigateur ne le sait pas
+    const surveiller=()=>{clearTimeout(veille);veille=setTimeout(couper,SILENCE_MS);};
+    ws.onopen=surveiller;
+    ws.onmessage=e=>{if(fini)return;surveiller();let m;try{m=JSON.parse(e.data);}catch{return;}
+      if(m.type==="pret"){essai=0;db.tempsReel=true;db.lire().catch(()=>{});}   // rattrape ce qui a été écrit pendant la coupure
+      if(m.type==="doc"&&m.row?.path)db.recevoir([m.row]);};
+    ws.onclose=couper;
   };
   ouvrir();
 }
